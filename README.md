@@ -1,12 +1,12 @@
 # Agent Rose tool model
 
-This project prepares a Qwen3-0.6B adapter for choosing and filling one dynamically discovered Composio action at a time. Agent Rose remains responsible for validation, user review, and execution.
+This project fine-tunes [Liquid AI's LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B) to propose one dynamically discovered Composio action and its arguments. Agent Rose remains responsible for validation, user review, and execution.
 
 The synthetic split is a smoke test. Before training a model for deployment, expand it with consented or synthetic examples across integrations, with whole tool families held out. Include ambiguous requests, missing arguments, and requests that should return a null tool.
 
 ## Training
 
-On a CUDA machine with BF16 support, install the training dependencies. Export the starter data and run the adapter training recipe.
+Run the training script from this repository on a CUDA machine with BF16 support. The first run downloads the upstream BF16 checkpoint and loads its custom Transformers implementation from a pinned Hugging Face revision. The model weights are covered by the [LFM Open License](https://www.liquid.ai/lfm-license).
 
 ```sh
 python -m pip install -r requirements.txt
@@ -15,10 +15,14 @@ python -c 'from rose_dataset import examples; import json; print("\n".join(json.
 python train.py --data outputs/train.jsonl
 ```
 
-Evaluate the untuned baseline and the tuned quantized checkpoint against the same held-out examples. Serve each through an OpenAI-compatible local endpoint that supports disabling Qwen thinking. Compare correct tool selections, exact arguments, and correct abstentions.
+The script saves the LoRA adapter and tokenizer to `outputs/adapter`. Training uses the BF16 checkpoint. The 1 GB limit applies to the deployed GGUF.
+
+## Evaluation and export
+
+Evaluate the untuned baseline and tuned GGUF against the same held-out examples. Serve each with an LFM3-compatible version of llama.cpp or an equivalent OpenAI-compatible endpoint that supports JSON Schema responses and `enable_thinking: false`. The evaluator constrains proposals to the available tools plus the null option, and checks exact arguments and correct abstentions.
 
 ```sh
 python evaluate.py --model MODEL_ALIAS
 ```
 
-For backend deployment, merge the adapter, export a GGUF, and compare Q5_K_M and Q8_0 on the same evaluation. Verify that the chosen file is below 1,000,000,000 bytes. The 1 GB cap covers the deployed weights. Runtime RAM also includes context and inference buffers.
+For backend deployment, merge the adapter into the pinned BF16 checkpoint and export it with an LFM3-compatible GGUF converter. Start with `IQ4_XS`. The [untuned reference GGUF](https://huggingface.co/bartowski/LFM3-1.7B-GGUF/blob/main/LFM3-1.7B-IQ4_XS.gguf) is 997,303,872 bytes. Verify the tuned file separately and keep it below 1,000,000,000 bytes. Runtime RAM also includes context and inference buffers.
