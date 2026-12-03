@@ -24,6 +24,14 @@ TRAIN = [
     ("CONTACT_LOOKUP", "Find contacts by name", {"name": "string"},
      "Look up the contact Ari Patel", {"name": "Ari Patel"}),
 ]
+TRAIN_HOW_TO = {
+    "MAIL_CREATE_DRAFT": "How do I draft an email to sam@example.org?",
+    "CALENDAR_LIST_EVENTS": "How do I list calendar events between two dates?",
+    "DRIVE_SEARCH_FILES": "How do I find files named Flight itinerary?",
+    "TASK_CREATE": "How do I create a task called Review the budget?",
+    "NOTES_SEARCH": "How do I search my notes for watercolor?",
+    "CONTACT_LOOKUP": "How do I look up the contact Ari Patel?",
+}
 EVAL = [
     ("ISSUE_FIND", "Find issues with matching text", {"term": "string"},
      "Find issues mentioning sync timeout", {"term": "sync timeout"}),
@@ -49,6 +57,8 @@ def cases_for_split(split):
             yield tools, prompt, name, arguments
         yield distractors[:2], prompt, None, {}
         yield schemas[:2], "Tell me a joke about penguins.", None, {}
+        if split == "train":
+            yield [schemas[index], *distractors[:2]], TRAIN_HOW_TO[name], None, {}
 
 
 def examples(split):
