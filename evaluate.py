@@ -3,7 +3,7 @@ import argparse
 import json
 from urllib.request import Request, urlopen
 
-from rose_dataset import examples
+from rose_dataset import evaluation_examples
 
 
 def main():
@@ -12,11 +12,20 @@ def main():
     parser.add_argument("--model", required=True)
     args = parser.parse_args()
     total = tool_correct = exact = rejected = no_match = 0
-    for row in examples("eval"):
+    for row, schema in evaluation_examples():
         expected = json.loads(row[-1]["content"])
         no_match += expected["tool"] is None
-        payload = {"model": args.model, "messages": row[:-1], "temperature": 0, "max_tokens": 256,
-                   "chat_template_kwargs": {"enable_thinking": False}}
+        payload = {
+            "model": args.model,
+            "messages": row[:-1],
+            "temperature": 0,
+            "max_tokens": 256,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "tool_proposal", "strict": True, "schema": schema},
+            },
+        }
         request = Request(args.endpoint, json.dumps(payload).encode(), {"Content-Type": "application/json"})
         with urlopen(request, timeout=120) as response:
             content = json.load(response)["choices"][0]["message"]["content"]

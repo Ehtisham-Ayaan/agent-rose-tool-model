@@ -3,10 +3,11 @@ import json
 import random
 
 SYSTEM = (
-    'Choose one of the supplied tools for the user request. '
-    'Return one JSON object with keys "tool" and "arguments". '
-    'Use the exact tool name. Only use details supported by the request. '
-    'Omit missing values. If no action matches, use {"tool":null,"arguments":{}}.'
+    "Route the request to one of the listed actions only if its description matches the operation "
+    "the user requested. Questions asking how to perform an action are instructions requests and "
+    'do not authorize an action. For unmatched requests, output exactly {"tool":null,"arguments":{}}. '
+    "If the operation matches but the user omits an argument, select the matching action and leave "
+    "that argument out. Never add guessed values or placeholders. Return only the JSON proposal."
 )
 
 TRAIN = [
@@ -32,7 +33,7 @@ EVAL = [
      "List inventory in the Stationery category", {"category": "Stationery"}),
 ]
 
-def examples(split):
+def cases_for_split(split):
     rng = random.Random(24)
     cases = TRAIN if split == "train" else EVAL
     schemas = [
@@ -45,9 +46,35 @@ def examples(split):
         for count in range(1, min(3, len(cases)) + 1):
             tools = [schemas[index], *rng.sample(distractors, count - 1)]
             rng.shuffle(tools)
-            yield messages(tools, prompt, name, arguments)
-        yield messages(distractors[:2], prompt, None, {})
-        yield messages(schemas[:2], "Tell me a joke about penguins.", None, {})
+            yield tools, prompt, name, arguments
+        yield distractors[:2], prompt, None, {}
+        yield schemas[:2], "Tell me a joke about penguins.", None, {}
+
+
+def examples(split):
+    for case in cases_for_split(split):
+        yield messages(*case)
+
+
+def evaluation_examples():
+    for tools, prompt, name, arguments in cases_for_split("eval"):
+        choices = [
+            {
+                "type": "object",
+                "properties": {
+                    "tool": {"const": tool["name"]},
+                    "arguments": {
+                        "type": "object",
+                        "properties": tool["fields"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["tool", "arguments"],
+                "additionalProperties": False,
+            }
+            for tool in [*tools, {"name": None, "fields": {}}]
+        ]
+        yield messages(tools, prompt, name, arguments), {"oneOf": choices}
 
 def messages(tools, prompt, name, arguments):
     return [
