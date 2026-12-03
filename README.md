@@ -27,6 +27,26 @@ python train.py --data outputs/train.jsonl --device mps --max-steps 1 --output o
 
 Omit `--max-steps` for the two-epoch run. If PyTorch reports an unsupported MPS operation, retry with `PYTORCH_ENABLE_MPS_FALLBACK=1` or use `--device cpu`. CPU training can be substantially slower. MPS training uses BF16 weights and is pending verification on Apple hardware.
 
+### Apple Silicon with a 4 GB budget
+
+The MLX path uses Liquid AI's 4-bit LFM3 weights. It trains on natural conversation first, then mixes chat with Agent Rose's app-specific formats and the upstream tool dataset. The LFM3 implementation is pinned while the MLX-LM architecture change is under review.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'mlx-lm==0.32.2'
+mkdir -p outputs/lfm3
+hf download LiquidAI/LFM3-1.7B-MLX-4bit \
+  --revision 91f34088d6946482cbcae11b85d4657093618c34 \
+  --local-dir outputs/lfm3/base \
+  --include '*.json' '*.jinja' '*.safetensors' 'LICENSE*'
+curl -fsSL https://raw.githubusercontent.com/techwritescode/mlx-lm/a1de292b740bd8297e173f2c73047f5b6bdc43f1/mlx_lm/models/lfm3.py \
+  -o outputs/lfm3/lfm3.py
+python train_mlx.py
+```
+
+Resume with `python train_mlx.py --resume PATH_TO_ADAPTER_SAFETENSORS`. The run saves checkpoints, the final MLX adapter, and held-out predictions under `outputs/lfm3`. The local evaluation exercises plain chat, selected MCP arguments, Composio selection and abstention, calendar and message drafts, skill markers, and tool-result summaries. An MLX adapter still needs export and handset verification for Android.
+
 ## Evaluation and export
 
 Evaluate the untuned baseline and tuned GGUF against the same held-out examples. Serve each with an LFM3-compatible version of llama.cpp or an equivalent OpenAI-compatible endpoint that supports JSON Schema responses and `enable_thinking: false`. The evaluator constrains proposals to the available tools plus the null option, and checks exact arguments and correct abstentions.
