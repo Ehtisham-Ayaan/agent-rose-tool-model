@@ -1,4 +1,4 @@
-"""Train a LoRA adapter from chat-format JSONL on a CUDA machine."""
+"""Train a LoRA adapter from chat-format JSONL."""
 import argparse
 import json
 from pathlib import Path
@@ -32,13 +32,33 @@ def collate(batch):
     return {key: torch.tensor([value]) for key, value in row.items()}
 
 
+def select_device(requested):
+    if requested == "auto":
+        if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+            return "cuda"
+        if torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
+    if requested == "cuda" and not (torch.cuda.is_available() and torch.cuda.is_bf16_supported()):
+        raise ValueError("CUDA training requires an NVIDIA GPU with BF16 support.")
+    if requested == "mps" and not torch.backends.mps.is_available():
+        raise ValueError("MPS training requires an Apple Silicon Mac with an MPS-enabled PyTorch build.")
+    return requested
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", required=True, type=Path, help="One messages array per JSONL line")
     parser.add_argument("--output", default="outputs/adapter")
+    parser.add_argument("--device", choices=("auto", "cuda", "mps", "cpu"), default="auto")
+    parser.add_argument("--max-steps", type=int, help="Override the two-epoch schedule for a short run")
     args = parser.parse_args()
-    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
-        parser.error("This training recipe needs a CUDA runner with BF16 support.")
+    try:
+        device = select_device(args.device)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.max_steps is not None and args.max_steps < 1:
+        parser.error("--max-steps must be positive.")
     tokenizer = AutoTokenizer.from_pretrained(BASE, revision=BASE_REVISION, trust_remote_code=True)
     rows = []
     with args.data.open(encoding="utf-8") as dataset:
@@ -52,9 +72,11 @@ def main():
     if not rows:
         parser.error("The dataset is empty.")
 
-    model = AutoModelForCausalLM.from_pretrained(
-        BASE, revision=BASE_REVISION, trust_remote_code=True, dtype=torch.bfloat16
-    )
+    print(f"Training {BASE} on {device} with {len(rows)} examples.", flush=True)
+    model_options = {"revision": BASE_REVISION, "trust_remote_code": True, "dtype": torch.bfloat16}
+    if device == "mps":
+        model_options["attn_implementation"] = "eager"
+    model = AutoModelForCausalLM.from_pretrained(BASE, **model_options)
     model.config.use_cache = False
     adapter = LoraConfig(
         r=16, lora_alpha=32, lora_dropout=0.05,
@@ -66,7 +88,11 @@ def main():
         model=model, train_dataset=rows, data_collator=collate,
         args=TrainingArguments(
             output_dir=args.output, per_device_train_batch_size=1, gradient_accumulation_steps=8,
-            learning_rate=1e-4, num_train_epochs=2, bf16=True, report_to=[], save_strategy="no",
+            learning_rate=1e-4, num_train_epochs=2, max_steps=args.max_steps or -1,
+            use_cpu=device == "cpu", bf16=device == "cuda",
+            gradient_checkpointing=device != "cuda",
+            gradient_checkpointing_kwargs={"use_reentrant": False},
+            logging_steps=1, report_to=[], save_strategy="no",
         ),
     )
     trainer.train()
